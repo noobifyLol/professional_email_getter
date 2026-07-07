@@ -1,0 +1,27 @@
+plugins {
+    // Tells Gradle this is an executable application project
+    id 'application'
+    // Enables core Java compiler support
+    id 'java'
+}
+
+repositories {
+    // Tells Gradle to download Playwright from the global Maven Central database
+    mavenCentral()
+}
+
+dependencies {
+    // Playwright dependency for handling Google and the Vercel app layouts
+    implementation 'com.microsoft.playwright:playwright:1.44.0'
+}
+
+application {
+    // CRITICAL: Tells Gradle exactly which Java class file contains your main method
+    // Replace 'UniversalClubScraper' with whatever you name your main class
+    mainClass = 'UniversalClubScraper' 
+}
+
+tasks.withType(JavaCompile) {
+    // Ensures matching text encodings so system scripts don't scramble characters
+    options.encoding = 'UTF-8'
+}
