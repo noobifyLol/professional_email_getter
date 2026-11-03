@@ -3,3 +3,14 @@
 
 # Ignore Gradle build output directory
 build
+
+# IDE-generated compile output (e.g. VS Code's Java extension) - not part of
+# the Gradle build, was previously and accidentally committed
+bin
+
+# Scraper output contains real scraped personal emails - never commit it
+school_results.csv
+school_all_emails.csv
+run_output.log
+debug-screenshots/
+.claude

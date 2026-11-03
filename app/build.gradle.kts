@@ -7,9 +7,8 @@ repositories {
 }
 
 dependencies {
-    testImplementation(libs.junit.jupiter)
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     implementation("com.microsoft.playwright:playwright:1.44.0")
+    implementation("org.apache.pdfbox:pdfbox:3.0.3")
 }
 
 java {
@@ -20,8 +19,4 @@ java {
 
 application {
     mainClass.set("professional_email_getter.Main")
-}
-
-tasks.named<Test>("test") {
-    useJUnitPlatform()
 }
