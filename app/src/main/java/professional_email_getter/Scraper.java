@@ -100,7 +100,63 @@ final class DistrictRegistry {
         null                                                                 // cardNameHeadingClass (CARD_WITH_HEADING only)
     );
 
-    static final List<District> ALL = List.of(MCPS, HCPSS, FCPS);
+    // BCPS's directory page ("High Schools" heading, flat list of anchors
+    // whose own text is the school name) is a plain DIRECT_LINK shape, same as
+    // FCPS - verified via raw curl fetch of bcps.org/schools. A handful of
+    // specialty-named schools ("Patapsco High School and Center for the Arts",
+    // "Western School Of Technology") won't match the "High School" suffix -
+    // known gap, not a bug, see README's DIRECT_LINK caveat.
+    static final District BCPS = new District(
+        "BCPS",                                                              // code
+        "Baltimore County Public Schools",                                   // name
+        "https://www.bcps.org/",                                             // homepageUrl
+        "https://www.bcps.org/schools",                                      // directoryUrl
+        List.of("bcps.org"),                                                 // hostSignals
+        DiscoveryMode.DIRECT_LINK,                                           // discoveryMode
+        "High School",                                                       // linkTextPattern
+        null,                                                                // sectionHeadingText (TAB_PANEL_SCHOOL_LIST only)
+        null,                                                                // cardClassMarker (CARD_WITH_HEADING only)
+        null                                                                 // cardNameHeadingClass (CARD_WITH_HEADING only)
+    );
+
+    // Carroll County's directory is Finalsite-CMS static markup (same
+    // DIRECT_LINK anchor shape as FCPS/BCPS) sitting behind a Cloudflare edge
+    // challenge that blocks plain curl - verified via a Wayback Machine
+    // snapshot of the underlying HTML. Playwright drives a real browser, which
+    // clears a standard Cloudflare JS challenge on its own, so this should
+    // still resolve live even though curl couldn't reach it directly.
+    static final District CARROLL = new District(
+        "CARROLL",                                                           // code
+        "Carroll County Public Schools",                                     // name
+        "https://www.carrollk12.org/",                                       // homepageUrl
+        "https://www.carrollk12.org/about/our-schools",                      // directoryUrl
+        List.of("carrollk12.org"),                                           // hostSignals
+        DiscoveryMode.DIRECT_LINK,                                           // discoveryMode
+        "High School",                                                       // linkTextPattern
+        null,                                                                // sectionHeadingText (TAB_PANEL_SCHOOL_LIST only)
+        null,                                                                // cardClassMarker (CARD_WITH_HEADING only)
+        null                                                                 // cardNameHeadingClass (CARD_WITH_HEADING only)
+    );
+
+    // Harford County's sitewide nav dropdown lists every high school as a
+    // DIRECT_LINK anchor too - verified via raw curl. Anchor text wraps across
+    // lines ("Aberdeen High\n    School"), but SchoolDiscovery's stripTags
+    // already collapses whitespace before the suffix check, so no extra
+    // handling is needed here.
+    static final District HARFORD = new District(
+        "HARFORD",                                                           // code
+        "Harford County Public Schools",                                     // name
+        "https://www.hcps.org/",                                             // homepageUrl
+        "https://www.hcps.org/Schools/High/Default.aspx",                    // directoryUrl
+        List.of("hcpsschools.org", "hcps.org"),                              // hostSignals
+        DiscoveryMode.DIRECT_LINK,                                           // discoveryMode
+        "High School",                                                       // linkTextPattern
+        null,                                                                // sectionHeadingText (TAB_PANEL_SCHOOL_LIST only)
+        null,                                                                // cardClassMarker (CARD_WITH_HEADING only)
+        null                                                                 // cardNameHeadingClass (CARD_WITH_HEADING only)
+    );
+
+    static final List<District> ALL = List.of(MCPS, HCPSS, FCPS, BCPS, CARROLL, HARFORD);
 
     static District byCode(String code) {
         return ALL.stream()
@@ -291,16 +347,27 @@ final class AntiBotHandler {
     private static final List<String> ANTIBOT_SIGNAL_PHRASES = List.of(
         "Verify you are human",
         "Please solve the challenge below to continue",
-        "One last step"
+        "One last step",
+        // Cloudflare's own managed-challenge interstitial (e.g. Carroll
+        // County) doesn't say "Verify you are human" anywhere - its title is
+        // literally "Just a moment..." and the body carries this fixed phrase
+        // while its JS-driven auto-clearance runs. Without this, isBlocked()
+        // silently returns false on that page, and findDrilldownLink happily
+        // follows the interstitial's own cloudflare.com branding link instead
+        // of waiting for the real site to load.
+        "Just a moment",
+        "Checking your browser",
+        "Enable JavaScript and cookies to continue"
     );
 
     private static final int ANTIBOT_MAX_WAIT_MS = 60_000;
     private static final int ANTIBOT_POLL_INTERVAL_MS = 2_000;
     private static final int SETTLE_AFTER_CLEAR_MS = 2_000;
 
-    static void handle(Page page) {
+    /** @return true if the page is still behind the wall after every recovery attempt. */
+    static boolean handle(Page page) {
         if (!isBlocked(page)) {
-            return;
+            return false;
         }
 
         System.out.println("Anti-bot wall detected! Trying a simple click...");
@@ -323,10 +390,11 @@ final class AntiBotHandler {
         if (isBlocked(page)) {
             System.out.println("Still blocked after waiting; moving on anyway.");
             ContentExtractor.captureDebugScreenshot(page, "antibot_" + page.url());
-        } else {
-            System.out.println("Verification cleared, continuing.");
-            page.waitForTimeout(SETTLE_AFTER_CLEAR_MS);
+            return true;
         }
+        System.out.println("Verification cleared, continuing.");
+        page.waitForTimeout(SETTLE_AFTER_CLEAR_MS);
+        return false;
     }
 
     private static boolean tryClickChallenge(Page page) {
@@ -802,6 +870,45 @@ final class ContentExtractor {
         }
     }
 
+    /**
+     * Cloudflare's "email protection" rewrites every visible {@code mailto:}/plain
+     * address on a page into a {@code data-cfemail} hex blob (e.g. BCPS school
+     * sites hide every staff email this way) - neither the plain-text scan nor
+     * the mailto-href scan above can see the real address, only a literal
+     * "[email&nbsp;protected]" placeholder. The obfuscation is a published,
+     * reversible XOR-with-first-byte cipher (not a security boundary - Cloudflare
+     * documents it as spam-bot deterrence), so decoding it is just undoing that
+     * cipher, not bypassing any actual protection.
+     */
+    private static final Pattern CF_EMAIL_HEX = Pattern.compile("data-cfemail=\"([0-9a-fA-F]+)\"");
+
+    static String decodeCloudflareEmail(String hex) {
+        int key = Integer.parseInt(hex.substring(0, 2), 16);
+        StringBuilder decoded = new StringBuilder();
+        for (int i = 2; i < hex.length(); i += 2) {
+            int charCode = Integer.parseInt(hex.substring(i, i + 2), 16) ^ key;
+            decoded.append((char) charCode);
+        }
+        return decoded.toString();
+    }
+
+    static void extractCloudflareObfuscatedEmails(Page page, SchoolResult result, List<String> hostSignals) {
+        Matcher matcher = CF_EMAIL_HEX.matcher(page.content());
+        while (matcher.find()) {
+            try {
+                String email = decodeCloudflareEmail(matcher.group(1));
+                Matcher emailMatcher = EMAIL_PATTERN.matcher(email);
+                if (emailMatcher.find()) {
+                    ClassifiedEmail classified = ClassifiedEmail.of(emailMatcher.group());
+                    result.addEmail(classified.address(), classified.confidence());
+                    markFromEmail(result, classified.address(), hostSignals);
+                }
+            } catch (Exception e) {
+                // Malformed hex blob - skip it, not worth failing the whole page over.
+            }
+        }
+    }
+
     private static boolean isInterestingClub(String clubName) {
         String lower = clubName.toLowerCase();
         for (String keyword : INTEREST_KEYWORDS) {
@@ -910,10 +1017,18 @@ final class SchoolScraper {
                 }
             }
             page.waitForTimeout(3000);
-            AntiBotHandler.handle(page);
+            // A page still behind the wall after every recovery attempt carries
+            // nothing but challenge-page chrome (e.g. Cloudflare's own
+            // "cloudflare.com" branding links) - extracting from it finds
+            // nothing real, and following its "best" link just wanders off-site
+            // instead of giving up on this school cleanly.
+            if (AntiBotHandler.handle(page)) {
+                return;
+            }
 
             ContentExtractor.extractFromText(ContentExtractor.getPageText(page), result, url, district.hostSignals());
             ContentExtractor.extractMailtoEmails(page, result, district.hostSignals());
+            ContentExtractor.extractCloudflareObfuscatedEmails(page, result, district.hostSignals());
 
             if (depthRemaining > 0) {
                 String deeperLink = findDrilldownLink(page, visited);

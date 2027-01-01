@@ -12,5 +12,17 @@ bin
 school_results.csv
 school_all_emails.csv
 run_output.log
+*.log
 debug-screenshots/
 .claude
+
+# Hand-maintained outreach tracking sheet - real staff names/emails
+drafted-schools.csv
+
+# Leftover SQLite DB from an earlier (pre-CSV) version of this tool - also
+# contains real scraped personal emails, never commit it
+*.db
+
+# Scratch backups of old result CSVs
+/archive_results/
+drafted-schools.csv
